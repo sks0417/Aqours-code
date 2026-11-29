@@ -171,7 +171,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                          max_attempts=args.max_attempts,
                          worker_timeout_s=args.worker_timeout, hidden_tests=hidden,
                          merge_repairs=args.merge_repairs,
-                         conflict_repairs=args.conflict_repairs)
+                         conflict_repairs=args.conflict_repairs,
+                         completion_rule=args.completion_rule)
     try:
         result = run_graph(graph, Path(args.repo), worker, options)
     except GraphInvalid as exc:
@@ -257,7 +258,8 @@ def _cmd_team(args: argparse.Namespace) -> int:
                           max_attempts=args.max_attempts,
                           worker_timeout_s=args.worker_timeout,
                           lead_timeout_s=args.lead_timeout,
-                          final_checks=list(args.final_check), hidden_tests=hidden)
+                          final_checks=list(args.final_check), hidden_tests=hidden,
+                          completion_rule=args.completion_rule)
     try:
         result = run_team(options, worker, planner.planner_worker())
     except SandboxUnavailable as exc:
@@ -775,6 +777,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="conflict resolutions in each round of merging: the first "
                               "merge and the merge after each merge repair (default 1; "
                               "0 fails the node at once on a conflict)")
+    run_cmd.add_argument("--completion-rule", action="store_true",
+                         help="add a '# When you are done' section to every worker prompt "
+                              "(off by default; recorded as completion_rule in config.json)")
     run_cmd.add_argument("--sandbox", choices=("docker", "none"), default="docker",
                          help="where worker shell commands, checks and hidden tests run "
                               "(none: on this machine, tests only)")
@@ -801,6 +806,10 @@ def build_parser() -> argparse.ArgumentParser:
     team_cmd.add_argument("--final-check", action="append", default=[],
                           help="command run on the merged work (repeatable)")
     team_cmd.add_argument("--hidden-tests")
+    team_cmd.add_argument("--completion-rule", action="store_true",
+                          help="add a '# When you are done' section to the prompts of the "
+                               "teammates and the lead's wrap-up (off by default; recorded "
+                               "as completion_rule in config.json)")
     team_cmd.add_argument("--sandbox", choices=("docker", "none"), default="docker",
                           help="where teammates' shell commands, checks and hidden tests "
                                "run (none: on this machine, tests only)")

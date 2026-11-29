@@ -56,8 +56,8 @@ from .coordinator import (
 from .escapes import scan_run
 from .line_endings import LineEndings
 from .planner import DraftError, _file_list, extract_json_block
-from .prompting import (CONFLICT_MARKER, CONFLICT_SECTION, FAILURE_EXCERPT_CHARS,
-                        RETRY_TEMPLATE, SANDBOX_NOTE, AttemptFailure)
+from .prompting import (COMPLETION_RULE, CONFLICT_MARKER, CONFLICT_SECTION,
+                        FAILURE_EXCERPT_CHARS, RETRY_TEMPLATE, SANDBOX_NOTE, AttemptFailure)
 from .repo_index import build_index
 from .schema import NODE_ID_PATTERN, validate_repo_path
 from .workers import Worker, WorkerRequest, WorkerResult, write_json_atomic
@@ -175,7 +175,7 @@ pass.
 Your final answer is shared with the team: say briefly what you built, which
 files you changed, and anything other teammates must know.
 
-$rules$sandbox$extra""")
+$rules$sandbox$completion$extra""")
 
 WRAPUP_PROMPT = Template("""\
 # Overall request
@@ -198,7 +198,7 @@ that the parts work together. Finish or fix whatever is missing or broken,
 including failed tasks, and make the checks pass. If everything is complete,
 change nothing.
 
-$rules$sandbox""")
+$rules$sandbox$completion""")
 
 
 # ── The lead's plan ──
@@ -364,22 +364,29 @@ def _report(text: str) -> str:
 
 
 def build_teammate_prompt(request: str, state: TaskState, task_list: str, reports: str,
-                          *, sandbox: str = "none", extra: str = "") -> str:
-    """The prompt of one teammate attempt; ``extra`` is a retry or conflict section."""
+                          *, sandbox: str = "none", extra: str = "",
+                          completion_rule: bool = False) -> str:
+    """The prompt of one teammate attempt; ``extra`` is a retry or conflict section.
+
+    ``completion_rule`` adds the graph workers' ``# When you are done`` section
+    after the rules.
+    """
     task = state.task
     return TEAMMATE_PROMPT.substitute(
         request=request.strip(), task_list=task_list, reports=reports or "(none yet)",
         id=task.id, title=task.title, description=task.description.strip(),
         files=", ".join(task.files) or "(none)", rules=WORKSPACE_RULES,
-        sandbox=SANDBOX_NOTE if sandbox == "docker" else "", extra=extra)
+        sandbox=SANDBOX_NOTE if sandbox == "docker" else "",
+        completion=COMPLETION_RULE if completion_rule else "", extra=extra)
 
 
 def build_wrapup_prompt(request: str, team: str, checks: str, *,
-                        sandbox: str = "none") -> str:
-    """The prompt of the lead's wrap-up."""
+                        sandbox: str = "none", completion_rule: bool = False) -> str:
+    """The prompt of the lead's wrap-up; ``completion_rule`` as for a teammate."""
     return WRAPUP_PROMPT.substitute(
         request=request.strip(), team=team, checks=checks, rules=WORKSPACE_RULES,
-        sandbox=SANDBOX_NOTE if sandbox == "docker" else "")
+        sandbox=SANDBOX_NOTE if sandbox == "docker" else "",
+        completion=COMPLETION_RULE if completion_rule else "")
 
 
 def retry_section(attempt: int, failure: AttemptFailure) -> str:
@@ -406,6 +413,10 @@ class TeamOptions:
     hidden_tests: Path | None = None
     # Where checks run. None: where the teammates' shell commands run.
     checks: Checks | None = None
+    # Add the "# When you are done" section to the prompts of every worker
+    # that writes code: teammates (also retries and conflict resolutions) and
+    # the lead's wrap-up. The lead's planning prompt never has it.
+    completion_rule: bool = False
 
 
 class Team:
@@ -622,7 +633,8 @@ class Team:
                   base: str, extra: str = "") -> WorkerResult:
         task_list, reports = self._prompt_parts(state)
         prompt = build_teammate_prompt(self.request, state, task_list, reports,
-                                       sandbox=self.sandbox.kind, extra=extra)
+                                       sandbox=self.sandbox.kind, extra=extra,
+                                       completion_rule=self.options.completion_rule)
         result = self._run_agent(state.task.id, record, self.worker, prompt, worktree,
                                  self.options.worker_timeout_s)
         state.report = result.final_answer or result.error
@@ -760,7 +772,8 @@ class Team:
             gitops.add_node_worktree(self.repo, LEAD_WRAPUP, worktree, base)
         try:
             prompt = build_wrapup_prompt(self.request, self.team_report(), checks,
-                                         sandbox=self.sandbox.kind)
+                                         sandbox=self.sandbox.kind,
+                                         completion_rule=self.options.completion_rule)
             result = self._run_agent(LEAD_WRAPUP, record, self.worker, prompt, worktree,
                                      self.options.lead_timeout_s)
             self._clean_worktree(LEAD_WRAPUP, record, worktree, base)
@@ -886,6 +899,7 @@ def run_team(options: TeamOptions, worker: Worker, lead_worker: Worker) -> RunRe
         "max_attempts": options.max_attempts,
         "worker_timeout_s": options.worker_timeout_s,
         "lead_timeout_s": options.lead_timeout_s,
+        "completion_rule": options.completion_rule,
         "final_checks": list(options.final_checks),
         "hidden_tests": str(options.hidden_tests) if options.hidden_tests else None,
         "worker": worker.describe(),

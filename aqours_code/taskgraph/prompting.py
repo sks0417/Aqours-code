@@ -59,7 +59,7 @@ Work only inside your workspace. Files outside it are not available to you.
 If you need something that is not in the workspace or in the interfaces your
 sub-task can rely on, do not look for it elsewhere: do the best you can with
 what you have, and state clearly in your final answer what was missing.
-{sandbox}{retry}{before_start}"""
+{sandbox}{completion}{retry}{before_start}"""
 
 SINGLE_NODE_CONTEXT = """Everything your sub-task needs is below: your own files in full, the
 interfaces you use (signatures and docstrings only), the parts of the
@@ -89,6 +89,23 @@ working directory, /workspace, is your workspace. Use relative paths and
 POSIX shell syntax in commands. Your shell is Linux: use /dev/null, never
 nul, and Linux commands (ls, cat, grep), not Windows ones (dir, type,
 findstr).
+"""
+
+# Optional (``--completion-rule``): when the work counts as finished. Without
+# it some models keep reviewing finished code and guessing at hidden tests.
+COMPLETION_RULE = """
+# When you are done
+
+Your work is done when every item of the request is implemented, the checks
+above pass, and you have added tests for the new behaviour. Then stop and give
+your final answer.
+
+- The request, the specification and the checks above are the only criteria.
+  Do not guess at tests you cannot see.
+- After your last change, run the checks once. If they pass, finish. Do not
+  re-read files or re-check behaviour you have already verified.
+- If a check fails, fix that failure and run the checks again. Do not start a
+  new round of review.
 """
 
 CONTRACT_NOTE = """
@@ -196,10 +213,13 @@ def requirement_status(graph: Graph, node: Node, index: RepoIndex,
 def build_node_prompt(graph: Graph, node: Node, index: RepoIndex, attempt: int,
                       failure: AttemptFailure | None, *, sandbox: str = "none",
                       context_pack: ContextPack | None = None,
-                      workspace: Path | None = None) -> str:
+                      workspace: Path | None = None,
+                      completion_rule: bool = False) -> str:
     """Return the English worker prompt for one attempt of ``node``.
 
     ``sandbox="docker"`` adds a note that bash runs in a Linux container.
+    ``completion_rule`` adds :data:`COMPLETION_RULE` after the rules, on
+    every attempt; without it the prompt is unchanged.
     """
     if context_pack is None and workspace is not None:
         context_pack = build_context_pack(node, workspace)
@@ -246,5 +266,6 @@ def build_node_prompt(graph: Graph, node: Node, index: RepoIndex, attempt: int,
         before_start=BEFORE_START if len(graph.nodes) > 1 else "",
         checks=_bullets(node.check.commands),
         sandbox=SANDBOX_NOTE if sandbox == "docker" else "",
+        completion=COMPLETION_RULE if completion_rule else "",
         retry=retry,
     )

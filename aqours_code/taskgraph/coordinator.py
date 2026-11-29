@@ -104,6 +104,9 @@ class RunOptions:
     # Where checks run. None: where the worker's shell commands run (Docker
     # with ``--sandbox docker``, the host with ``--sandbox none``).
     checks: Checks | None = None
+    # Add the "# When you are done" section to every worker prompt of the run
+    # (first attempts, retries, conflict resolutions and merge repairs).
+    completion_rule: bool = False
 
 
 @dataclass
@@ -342,7 +345,8 @@ class Coordinator:
         record.context_packs.append(metadata)
         record.context_chars += len(pack.text)
         prompt = build_node_prompt(self.graph, node, self.index, attempt, failure,
-                                   sandbox=self.sandbox.kind, context_pack=pack)
+                                   sandbox=self.sandbox.kind, context_pack=pack,
+                                   completion_rule=self.options.completion_rule)
         failed = self.failed_upstream(node.id) if node.run_after_failed_upstream else []
         if failed:
             prompt = (prompt.rstrip("\n") + "\n\n"
@@ -721,6 +725,7 @@ def run_graph(graph: Graph, repo: Path, worker: Worker,
         "worker_timeout_s": options.worker_timeout_s,
         "merge_repairs": options.merge_repairs,
         "conflict_repairs": options.conflict_repairs,
+        "completion_rule": options.completion_rule,
         "hidden_tests": str(options.hidden_tests) if options.hidden_tests else None,
         "worker": worker.describe(),
         **sandbox.to_dict(),

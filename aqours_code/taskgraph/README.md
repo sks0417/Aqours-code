@@ -261,7 +261,7 @@ python -m aqours_code.taskgraph run <graph.json> --repo <path>
     [--worker aqours|command] [--command-map <json>]
     [--worker-timeout 1800]
     [--hidden-tests <dir>]
-    [--merge-repairs 1] [--conflict-repairs 1]
+    [--merge-repairs 1] [--conflict-repairs 1] [--completion-rule]
     [--sandbox docker|none] [--sandbox-image aqours-code-eval:py311 | --sandbox-config <sandbox.json>]
 ```
 
@@ -295,6 +295,51 @@ Aqours single-agent run and is bounded only by `--worker-timeout`. Its model
 calls and tokens are counted for the cost data. The model comes from the
 Aqours `.env` and environment. `--worker command` runs a fixed
 shell command per node instead (tests and debugging only).
+
+### Completion rule (`--completion-rule`)
+
+`--completion-rule` adds one section to every worker prompt of the run,
+after the rules (and the sandbox note), before a retry, conflict or
+merge-repair section and before `# Before you start`:
+
+```text
+# When you are done
+
+Your work is done when every item of the request is implemented, the checks
+above pass, and you have added tests for the new behaviour. Then stop and give
+your final answer.
+
+- The request, the specification and the checks above are the only criteria.
+  Do not guess at tests you cannot see.
+- After your last change, run the checks once. If they pass, finish. Do not
+  re-read files or re-check behaviour you have already verified.
+- If a check fails, fix that failure and run the checks again. Do not start a
+  new round of review.
+```
+
+It applies to every node, in a one-node `single` graph and in a multi-node
+graph alike, and to every prompt of a node: the first attempt, retries,
+conflict resolutions and merge repairs. `team --completion-rule` adds the
+same section to the teammates' prompts (their retries and conflict
+resolutions too) and to the lead's wrap-up; the lead's planning prompt never
+has it. For a teammate, "the checks above" are the tests its rules tell it
+to run; for the wrap-up, the checks on the merged work.
+
+The option is off by default, and off, every prompt is byte for byte what it
+was before the option existed: `tests/taskgraph/test_completion_rule.py`
+compares them with prompts saved from the earlier code. `config.json`
+records `completion_rule` (`true` or `false`) for every `run` and `team` run,
+so runs with and without the section can be told apart; runs from before the
+option have no such key.
+
+Why: around 2026-10-17, DeepSeek's `deepseek-flash` became
+V4.1-Flash-1017. On the same jp task, with a byte-identical prompt, a
+`single` run that had finished in 53 model calls and 1.95M input tokens took
+about 270 calls and almost 10M input tokens and still did not finish. Its
+logs show about 100 calls after the features were written that changed no
+file: the model kept reviewing its code and guessing at "hidden tests". The
+worker prompt named the checks to run but not when the work counts as done;
+this section says so.
 
 ### Sandbox
 
@@ -1991,12 +2036,14 @@ tests. The only variable is the structure.
 ```bash
 python -m aqours_code.taskgraph team <request.md> --repo <path> [--out runs] [--workers 4]
     [--max-attempts 2] [--worker-timeout 1800] [--lead-timeout 1800]
-    [--final-check "python -m pytest -q tests"] [--hidden-tests <dir>]
+    [--final-check "python -m pytest -q tests"] [--hidden-tests <dir>] [--completion-rule]
     [--sandbox docker|none] [--sandbox-image aqours-code-eval:py311 | --sandbox-config <sandbox.json>]
 ```
 
 The options mean what they mean for `run` and `plan`; `--final-check` can be
-repeated, and `--lead-timeout` bounds each of the lead's two calls. The base
+repeated, and `--lead-timeout` bounds each of the lead's two calls;
+`--completion-rule` is described under
+[Completion rule](#completion-rule---completion-rule). The base
 commit is the repository's `HEAD`. Exit codes are those of `run`.
 
 ### Flow, and what each step copies
